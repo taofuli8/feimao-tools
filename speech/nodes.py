@@ -18,7 +18,14 @@ from .media import (
     separate_vocals_wav,
 )
 from .storyboard import GRID_SHAPE, clock, compose_sheet, grab_frame, plan_by_change, probe_duration
-from .subtitle_utils import cues_to_plain, cues_to_srt, render_document, sentences_from_transcriptions
+from .subtitle_utils import (
+    char_cues_from_transcriptions,
+    cues_to_char_cues,
+    cues_to_plain,
+    cues_to_srt,
+    render_document,
+    sentences_from_transcriptions,
+)
 
 
 def _whisper_transcriber():
@@ -249,6 +256,7 @@ class BatchRecognize:
                 "max_chars": ("INT", {"default": 14, "min": 4, "max": 40, "step": 1, "tooltip": "一条最多多少字。歌词一般 12 到 16"}),
                 "pause": ("FLOAT", {"default": 0.25, "min": 0.0, "max": 2.0, "step": 0.05, "tooltip": "停顿超过这么多秒就换一行。歌词可以设 0.2 到 0.35"}),
                 "separate_vocals": ("BOOLEAN", {"default": True, "tooltip": "音乐模式先把伴奏分开，只识别人声。默认开。"}),
+                "timeline": (["逐句", "逐字"], {"default": "逐句", "tooltip": "默认逐句。逐字按每个字切一条时间轴，适合做视频逐字对口型；选逐字时会自动输出带时间码的文本。"}),
             }
         }
 
@@ -258,7 +266,7 @@ class BatchRecognize:
     CATEGORY = "feimao tools"
     OUTPUT_NODE = True
 
-    def run(self, media, model, mode, save_dir, suffix, text_kind, max_chars, pause, separate_vocals=True):
+    def run(self, media, model, mode, save_dir, suffix, text_kind, max_chars, pause, separate_vocals=True, timeline="逐句"):
         preset = MODE_PRESET.get("音乐" if mode == "歌词" else mode) or MODE_PRESET["口播"]
         files = list(media or [])
         if not files:
@@ -297,7 +305,11 @@ class BatchRecognize:
                 if lyric:
                     params["hallucination_silence_threshold"] = 1.5
                 transcriptions, = _whisper_transcriber().transcribe(audio, model, **params)
-                text = render_document(transcriptions, kind, int(max_chars), float(pause), preset["style"])
+                if str(timeline) == "逐字":
+                    char_cues = char_cues_from_transcriptions(transcriptions)
+                    text = cues_to_srt(char_cues) if kind == "时间轴" else cues_to_plain(char_cues)
+                else:
+                    text = render_document(transcriptions, kind, int(max_chars), float(pause), preset["style"])
                 target.write_text(text if text.endswith("\n") or text == "" else text + "\n", encoding="utf-8-sig")
                 docs.append({"name": source.stem, "title": source.stem, "path": str(target), "text": text, "error": ""})
                 ok += 1
@@ -306,7 +318,8 @@ class BatchRecognize:
                 docs.append({"name": source.stem, "title": source.stem, "path": str(target), "text": message, "error": str(exc)})
                 print(f"[whisper] failed {source.name}: {exc}")
             bar.update_absolute(index)
-        report = f"完成 {ok}/{len(files)}，保存为同名 {ext}"
+        granularity = "，逐字时间轴" if str(timeline) == "逐字" else ""
+        report = f"完成 {ok}/{len(files)}，保存为同名 {ext}{granularity}"
         return {"ui": {"batch": [json.dumps(docs, ensure_ascii=False)]}, "result": (docs, report)}
 
 
@@ -350,6 +363,24 @@ def _cues_from_qwen(subtitles, text):
     return [{"start": 0.0, "end": 0.0, "text": line} for line in lines]
 
 
+def _cues_from_qwen_words(items):
+    """把 Qwen 强制对齐返回的逐词时间戳整理成字幕条目。"""
+    cues = []
+    for item in items or []:
+        if isinstance(item, dict):
+            word = item.get("text") or item.get("word") or ""
+            start = item.get("start_time", item.get("start", 0.0))
+            end = item.get("end_time", item.get("end", start))
+        else:
+            word = getattr(item, "text", "")
+            start = getattr(item, "start_time", 0.0)
+            end = getattr(item, "end_time", start)
+        word = str(word or "").strip()
+        if word:
+            cues.append({"start": float(start or 0.0), "end": float(end or 0.0), "text": word})
+    return cues
+
+
 class BatchRecognizeQwen:
     @classmethod
     def INPUT_TYPES(cls):
@@ -366,6 +397,7 @@ class BatchRecognizeQwen:
                 "模型": (_qwen_choice("model"), {"default": "Qwen/Qwen3-ASR-1.7B-hf", "tooltip": "语速快用 1.7B。要更快可以改 0.6B。"}),
                 "精度": (_qwen_choice("precision"), {"default": "bf16"}),
                 "语言": (_qwen_choice("language"), {"default": "Chinese"}),
+                "timeline": (["逐句", "逐字"], {"default": "逐句", "tooltip": "默认逐句。逐字用强制对齐的逐字时间戳，每个字一条，适合做视频逐字对口型；选逐字时会自动输出带时间码的文本。"}),
             }
         }
 
@@ -375,7 +407,7 @@ class BatchRecognizeQwen:
     CATEGORY = "feimao tools"
     OUTPUT_NODE = True
 
-    def run(self, media, mode, save_dir, suffix, text_kind, max_chars, pause, separate_vocals, 模型, 精度, 语言):
+    def run(self, media, mode, save_dir, suffix, text_kind, max_chars, pause, separate_vocals, 模型, 精度, 语言, timeline="逐句"):
         files = list(media or [])
         if not files:
             raise ValueError("没有可处理的音视频")
@@ -387,6 +419,19 @@ class BatchRecognizeQwen:
         import nodes as comfy_nodes
 
         runner = comfy_nodes.NODE_CLASS_MAPPINGS["AILab_Qwen3ASRSubtitle"]()
+        want_chars = str(timeline) == "逐字"
+        module = __import__("inspect").getmodule(type(runner))
+        origin_group = None
+        captured_words = []
+        if want_chars and module is not None:
+            # QwenASR 只返回按句分组后的字幕。临时拦一下分组函数，拿到强制对齐的原始逐字时间戳。
+            origin_group = getattr(module, "_group_time_stamps", None)
+            if origin_group is not None:
+                def _capture_group(words, *args, **kwargs):
+                    captured_words.clear()
+                    captured_words.extend(words or [])
+                    return origin_group(words, *args, **kwargs)
+                module._group_time_stamps = _capture_group
         bar = ProgressBar(len(files))
         docs = []
         ok = 0
@@ -397,6 +442,7 @@ class BatchRecognizeQwen:
                 target = target_dir / f"{source.stem}{ext}"
                 print(f"[qwenasr] {index}/{len(files)} {source.name}")
                 try:
+                    captured_words.clear()
                     lyric = mode in ("音乐", "歌词")
                     if lyric and separate_vocals:
                         print(f"[qwenasr] separate vocals {source.name}")
@@ -417,7 +463,14 @@ class BatchRecognizeQwen:
                         unload_models=False,
                     )
                     cues = _cues_from_qwen(subtitles, text)
-                    body = cues_to_srt(cues) if kind == "时间轴" else cues_to_plain(cues)
+                    if want_chars:
+                        char_cues = cues_to_char_cues(cues)
+                        word_cues = _cues_from_qwen_words(captured_words)
+                        if word_cues:
+                            char_cues = cues_to_char_cues(word_cues)
+                        body = cues_to_srt(char_cues) if kind == "时间轴" else cues_to_plain(char_cues)
+                    else:
+                        body = cues_to_srt(cues) if kind == "时间轴" else cues_to_plain(cues)
                     target.write_text(body if body.endswith("\n") or body == "" else body + "\n", encoding="utf-8-sig")
                     docs.append({"name": source.stem, "title": source.stem, "path": str(target), "text": body, "error": ""})
                     ok += 1
@@ -427,11 +480,13 @@ class BatchRecognizeQwen:
                     print(f"[qwenasr] failed {source.name}: {exc}")
                 bar.update_absolute(index)
         finally:
-            module = __import__("inspect").getmodule(type(runner))
+            if origin_group is not None and module is not None:
+                module._group_time_stamps = origin_group
             if module is not None:
                 getattr(module, "_ASR_MODEL_CACHE", {}).clear()
                 getattr(module, "_ALIGNER_CACHE", {}).clear()
-        report = f"完成 {ok}/{len(files)}，保存为同名 {ext}"
+        granularity = "，逐字时间轴" if str(timeline) == "逐字" else ""
+        report = f"完成 {ok}/{len(files)}，保存为同名 {ext}{granularity}"
         return {"ui": {"batch": [json.dumps(docs, ensure_ascii=False)]}, "result": (docs, report)}
 
 

@@ -933,7 +933,7 @@ function setupBatchNode(node) {
   if (node._fwBatchBound) return;
   node._fwBatchBound = true;
   ensureLibStyle();
-  ["mode", "save_dir", "suffix", "text_kind", "max_chars", "pause", "separate_vocals"].forEach((name) => hideWidget(widgetByName(node, name)));
+  ["mode", "save_dir", "suffix", "text_kind", "max_chars", "pause", "separate_vocals", "timeline"].forEach((name) => hideWidget(widgetByName(node, name)));
   const root = document.createElement("div");
   root.className = "fw-lib";
   const mk = (label) => {
@@ -958,6 +958,9 @@ function setupBatchNode(node) {
   const btnLyric = mk("音乐");
   const btnPlain = mk("纯文本");
   const btnTime = mk("时间轴");
+  const btnSentence = mk("逐句");
+  const btnChar = mk("逐字");
+  btnChar.title = "每个字一条时间轴，适合视频逐字对口型。选中后会自动输出带时间码的文本。";
   const btnTxt = mk("txt");
   const btnSrt = mk("srt");
   const btnVocalOff = mk("关");
@@ -991,6 +994,7 @@ function setupBatchNode(node) {
   root.append(
     pair("内容", btnSpeech, btnLyric),
     pair("文本", btnPlain, btnTime),
+    pair("时间轴", btnSentence, btnChar),
     pair("后缀", btnTxt, btnSrt),
     pair("人声", btnVocalOff, btnVocalOn),
     fields,
@@ -1003,12 +1007,15 @@ function setupBatchNode(node) {
     const mode = widgetByName(node, "mode")?.value;
     const suffix = widgetByName(node, "suffix")?.value || "txt";
     const kind = widgetByName(node, "text_kind")?.value;
+    const granular = widgetByName(node, "timeline")?.value === "逐字";
     btnLyric.classList.toggle("on", mode === "音乐" || mode === "歌词");
     btnSpeech.classList.toggle("on", mode === "口播");
     btnTxt.classList.toggle("on", suffix === "txt");
     btnSrt.classList.toggle("on", suffix === "srt");
     btnPlain.classList.toggle("on", kind === "纯文本");
     btnTime.classList.toggle("on", kind === "时间轴");
+    btnSentence.classList.toggle("on", !granular);
+    btnChar.classList.toggle("on", granular);
     const vocalsOn = widgetByName(node, "separate_vocals")?.value !== false;
     btnVocalOn.classList.toggle("on", vocalsOn);
     btnVocalOff.classList.toggle("on", !vocalsOn);
@@ -1017,9 +1024,10 @@ function setupBatchNode(node) {
     const nextTitles = names.length ? names.map((name, index) => `${index + 1}. ${name}`).join("\n") : "还没有接到素材库";
     if (titles.textContent !== nextTitles) titles.textContent = nextTitles;
     const vocalNote = vocalsOn && (mode === "音乐" || mode === "歌词") ? "，先分离人声" : "";
+    const timelineNote = granular && kind === "时间轴" ? "，逐字时间轴" : "";
     meta.textContent = names.length
-      ? `共 ${names.length} 个原视频，保存为同名 ${suffix}${vocalNote}`
-      : `保存为同名 ${suffix}${vocalNote}`;
+      ? `共 ${names.length} 个原视频，保存为同名 ${suffix}${vocalNote}${timelineNote}`
+      : `保存为同名 ${suffix}${vocalNote}${timelineNote}`;
   };
   const applyMode = (value) => {
     const preset = MODE_PRESET[value];
@@ -1027,7 +1035,7 @@ function setupBatchNode(node) {
     if (!preset) return;
     setWidget(widgetByName(node, "max_chars"), preset.max_chars);
     setWidget(widgetByName(node, "pause"), preset.pause);
-    setWidget(widgetByName(node, "text_kind"), preset.text_kind);
+    setWidget(widgetByName(node, "text_kind"), widgetByName(node, "timeline")?.value === "逐字" ? "时间轴" : preset.text_kind);
     chars.value = preset.max_chars;
     pause.value = preset.pause;
     paint();
@@ -1046,10 +1054,19 @@ function setupBatchNode(node) {
     event.preventDefault();
     event.stopPropagation();
     setWidget(widgetByName(node, "text_kind"), "纯文本");
+    setWidget(widgetByName(node, "timeline"), "逐句");
     if (widgetByName(node, "suffix")?.value === "srt") setWidget(widgetByName(node, "suffix"), "txt");
     paint();
   });
   btnTime.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); setWidget(widgetByName(node, "text_kind"), "时间轴"); paint(); });
+  btnSentence.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); setWidget(widgetByName(node, "timeline"), "逐句"); paint(); });
+  btnChar.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setWidget(widgetByName(node, "timeline"), "逐字");
+    setWidget(widgetByName(node, "text_kind"), "时间轴");
+    paint();
+  });
   btnVocalOff.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); setWidget(widgetByName(node, "separate_vocals"), false); paint(); });
   btnVocalOn.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); setWidget(widgetByName(node, "separate_vocals"), true); paint(); });
   locInput.addEventListener("input", () => setWidget(widgetByName(node, "save_dir"), locInput.value));

@@ -33,12 +33,14 @@ for _m in (
     "nodes_resolution",
     "nodes_model_compare",
     "nodes_moss_box",
+    "nodes_ming_box",
     "nodes_image_prompt",
     "nodes_image_reverse",
     "nodes_scale",
     "nodes_edit_size",
     "nodes_board",
     "nodes_preset_prompt",
+    "nodes_wedding_preset",
 ):
     _safe_register(_m)
 

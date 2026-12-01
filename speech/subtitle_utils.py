@@ -17,6 +17,88 @@ def char_count(text: str) -> int:
     return sum(1 for ch in text if not ch.isspace())
 
 
+# 逐字时间轴：标点跟在前一个字后面，不单独占一条字幕。
+CHAR_PUNCT = set("。！？!?；;，,、：:…”’)]】》」』\"'—~· ")
+
+
+def _char_units(text: str) -> List[str]:
+    """把一句话切成对口型用的最小单位：汉字逐字，英文单词保持整体，标点并到前一个单位。"""
+    units: List[str] = []
+    buf = ""
+    for ch in str(text or ""):
+        if ch.isspace():
+            continue
+        if ch in CHAR_PUNCT:
+            if units:
+                units[-1] += ch
+            else:
+                buf += ch
+            continue
+        if ord(ch) < 128 and ch.isalnum():
+            buf += ch
+            continue
+        if buf:
+            units.append(buf)
+            buf = ""
+        units.append(ch)
+    if buf:
+        units.append(buf)
+    return [unit for unit in units if not unit.isspace()]
+
+
+def _expand_units(units: List[str], start, end) -> List[dict]:
+    """把一个词的真实起止时间按字数分给每个字，保证时间连续、不重叠。"""
+    if not units:
+        return []
+    weights = [max(1, sum(1 for ch in unit if not ch.isspace() and ch not in CHAR_PUNCT)) for unit in units]
+    total = sum(weights)
+    begin = float(start or 0.0)
+    finish = float(end or begin)
+    span = max(finish - begin, 0.0)
+    cues = []
+    cursor = begin
+    used = 0
+    for index, (unit, weight) in enumerate(zip(units, weights)):
+        used += weight
+        cue_end = begin + span * used / total
+        if index == len(units) - 1:
+            cue_end = max(finish, cue_end)
+        if cue_end <= cursor:
+            cue_end = cursor + 0.04
+        cues.append({"start": cursor, "end": cue_end, "text": unit})
+        cursor = cue_end
+    return cues
+
+
+def cues_to_char_cues(cues: List[dict]) -> List[dict]:
+    """把按句的时间轴展开成逐字时间轴。没有逐字时间戳时按字均分这一句的时长。"""
+    expanded = []
+    for cue in cues or []:
+        expanded.extend(_expand_units(_char_units(cue.get("text")), cue.get("start"), cue.get("end")))
+    return expanded
+
+
+def char_cues_from_transcriptions(transcriptions: List) -> List[dict]:
+    """Whisper 输出：优先用词级时间戳，每个词再按字细分。"""
+    expanded = []
+    for item in transcriptions or []:
+        words = item.get("words") or []
+        if words:
+            for word in words:
+                expanded.extend(
+                    _expand_units(_char_units(word.get("word")), word.get("start"), word.get("end"))
+                )
+        else:
+            expanded.extend(
+                cues_to_char_cues([{
+                    "start": item.get("start") or 0,
+                    "end": item.get("end") or 0,
+                    "text": item.get("text") or "",
+                }])
+            )
+    return expanded
+
+
 def split_cues(transcriptions: List, max_chars: int, pause: float = 0.4, style: str = "speech") -> List[dict]:
     if max_chars <= 0:
         return [

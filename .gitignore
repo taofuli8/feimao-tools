@@ -3,3 +3,5 @@ __pycache__/
 *.pyd
 _build_work/
 dist/
+*.bak
+*.bak-*
