@@ -250,7 +250,6 @@ class BatchRecognize:
                 "media": ("MEDIA_LIST",),
                 "model": ("FASTERWHISPERMODEL",),
                 "mode": (["音乐", "口播"], {"tooltip": "音乐按演唱停顿断句；口播按完整词组断句"}),
-                "save_dir": ("STRING", {"default": "", "placeholder": "留空则保存在音视频旁边"}),
                 "suffix": (["txt", "srt"], {"tooltip": "保存后缀。默认 txt，选 srt 时内容是带时间轴的字幕"}),
                 "text_kind": (["纯文本", "时间轴"], {"tooltip": "txt 时可选。纯文本一行一句；时间轴带开始和结束时间。选 srt 后缀时固定为时间轴"}),
                 "max_chars": ("INT", {"default": 14, "min": 4, "max": 40, "step": 1, "tooltip": "一条最多多少字。歌词一般 12 到 16"}),
@@ -266,23 +265,19 @@ class BatchRecognize:
     CATEGORY = "feimao tools"
     OUTPUT_NODE = True
 
-    def run(self, media, model, mode, save_dir, suffix, text_kind, max_chars, pause, separate_vocals=True, timeline="逐句"):
+    def run(self, media, model, mode, suffix, text_kind, max_chars, pause, separate_vocals=True, timeline="逐句"):
         preset = MODE_PRESET.get("音乐" if mode == "歌词" else mode) or MODE_PRESET["口播"]
         files = list(media or [])
         if not files:
             raise ValueError("没有可处理的音视频")
         ext = ".srt" if str(suffix).lower().lstrip(".") == "srt" else ".txt"
         kind = "时间轴" if ext == ".srt" else text_kind
-        folder = (save_dir or "").strip().strip('"')
-        if folder:
-            Path(folder).mkdir(parents=True, exist_ok=True)
         bar = ProgressBar(len(files))
         docs = []
         ok = 0
         for index, filepath in enumerate(files, 1):
             source = Path(filepath)
-            target_dir = Path(folder) if folder else source.parent
-            target = target_dir / f"{source.stem}{ext}"
+            target = source.parent / f"{source.stem}{ext}"
             print(f"[whisper] {index}/{len(files)} {source.name}")
             try:
                 lyric = preset["style"] == "lyric"
@@ -310,7 +305,6 @@ class BatchRecognize:
                     text = cues_to_srt(char_cues) if kind == "时间轴" else cues_to_plain(char_cues)
                 else:
                     text = render_document(transcriptions, kind, int(max_chars), float(pause), preset["style"])
-                target.write_text(text if text.endswith("\n") or text == "" else text + "\n", encoding="utf-8-sig")
                 docs.append({"name": source.stem, "title": source.stem, "path": str(target), "text": text, "error": ""})
                 ok += 1
             except Exception as exc:
@@ -319,7 +313,7 @@ class BatchRecognize:
                 print(f"[whisper] failed {source.name}: {exc}")
             bar.update_absolute(index)
         granularity = "，逐字时间轴" if str(timeline) == "逐字" else ""
-        report = f"完成 {ok}/{len(files)}，保存为同名 {ext}{granularity}"
+        report = f"完成 {ok}/{len(files)}，文稿已送文稿库，由文稿库保存为同名 {ext}{granularity}"
         return {"ui": {"batch": [json.dumps(docs, ensure_ascii=False)]}, "result": (docs, report)}
 
 
@@ -388,7 +382,6 @@ class BatchRecognizeQwen:
             "required": {
                 "media": ("MEDIA_LIST",),
                 "mode": (["音乐", "口播"], {"tooltip": "音乐按演唱停顿断句；口播按完整词组断句"}),
-                "save_dir": ("STRING", {"default": "", "placeholder": "留空则保存在音视频旁边"}),
                 "suffix": (["txt", "srt"], {"tooltip": "保存后缀。默认 txt，选 srt 时内容是带时间轴的字幕"}),
                 "text_kind": (["纯文本", "时间轴"], {"tooltip": "txt 时可选。纯文本一行一句；时间轴带开始和结束时间。选 srt 后缀时固定为时间轴"}),
                 "max_chars": ("INT", {"default": 14, "min": 4, "max": 80, "step": 1, "tooltip": "一条最多多少字。语速快可以放到 20 到 40"}),
@@ -407,15 +400,12 @@ class BatchRecognizeQwen:
     CATEGORY = "feimao tools"
     OUTPUT_NODE = True
 
-    def run(self, media, mode, save_dir, suffix, text_kind, max_chars, pause, separate_vocals, 模型, 精度, 语言, timeline="逐句"):
+    def run(self, media, mode, suffix, text_kind, max_chars, pause, separate_vocals, 模型, 精度, 语言, timeline="逐句"):
         files = list(media or [])
         if not files:
             raise ValueError("没有可处理的音视频")
         ext = ".srt" if str(suffix).lower().lstrip(".") == "srt" else ".txt"
         kind = "时间轴" if ext == ".srt" else text_kind
-        folder = (save_dir or "").strip().strip('"')
-        if folder:
-            Path(folder).mkdir(parents=True, exist_ok=True)
         import nodes as comfy_nodes
 
         runner = comfy_nodes.NODE_CLASS_MAPPINGS["AILab_Qwen3ASRSubtitle"]()
@@ -438,8 +428,7 @@ class BatchRecognizeQwen:
         try:
             for index, filepath in enumerate(files, 1):
                 source = Path(filepath)
-                target_dir = Path(folder) if folder else source.parent
-                target = target_dir / f"{source.stem}{ext}"
+                target = source.parent / f"{source.stem}{ext}"
                 print(f"[qwenasr] {index}/{len(files)} {source.name}")
                 try:
                     captured_words.clear()
@@ -471,7 +460,6 @@ class BatchRecognizeQwen:
                         body = cues_to_srt(char_cues) if kind == "时间轴" else cues_to_plain(char_cues)
                     else:
                         body = cues_to_srt(cues) if kind == "时间轴" else cues_to_plain(cues)
-                    target.write_text(body if body.endswith("\n") or body == "" else body + "\n", encoding="utf-8-sig")
                     docs.append({"name": source.stem, "title": source.stem, "path": str(target), "text": body, "error": ""})
                     ok += 1
                 except Exception as exc:
@@ -486,34 +474,46 @@ class BatchRecognizeQwen:
                 getattr(module, "_ASR_MODEL_CACHE", {}).clear()
                 getattr(module, "_ALIGNER_CACHE", {}).clear()
         granularity = "，逐字时间轴" if str(timeline) == "逐字" else ""
-        report = f"完成 {ok}/{len(files)}，保存为同名 {ext}{granularity}"
+        report = f"完成 {ok}/{len(files)}，文稿已送文稿库，由文稿库保存为同名 {ext}{granularity}"
         return {"ui": {"batch": [json.dumps(docs, ensure_ascii=False)]}, "result": (docs, report)}
 
 
 def place_documents(documents, folder: str) -> list:
+    """文稿库是唯一保存入口：留空存素材旁边，填了就存到指定目录。"""
     docs = [dict(item) for item in list(documents or [])]
     target_dir = (folder or "").strip().strip('"')
-    if not target_dir:
-        return docs
-    dest = Path(target_dir)
-    dest.mkdir(parents=True, exist_ok=True)
+    dest = Path(target_dir) if target_dir else None
+    if dest is not None:
+        dest.mkdir(parents=True, exist_ok=True)
     used = set()
     for item in docs:
-        raw_name = Path(str(item.get("path") or "")).name or f"{item.get('name') or '文稿'}.txt"
-        if Path(raw_name).suffix.lower() not in {".txt", ".srt"}:
-            raw_name += ".txt"
-        stem, suffix = Path(raw_name).stem, Path(raw_name).suffix
-        name = raw_name
-        extra = 2
-        while name.lower() in used:
-            name = f"{stem}_{extra}{suffix}"
-            extra += 1
-        used.add(name.lower())
-        target = dest / name
+        if item.get("error"):
+            continue
         text = item.get("text") or ""
-        target.write_text(text if text.endswith("\n") or text == "" else text + "\n", encoding="utf-8-sig")
         old = Path(str(item.get("path") or ""))
-        if old.is_file():
+        if dest is None:
+            target = old
+            if not target.name or target.suffix.lower() not in {".txt", ".srt"}:
+                target = target.parent / f"{item.get('name') or '文稿'}.txt"
+        else:
+            raw_name = old.name or f"{item.get('name') or '文稿'}.txt"
+            if Path(raw_name).suffix.lower() not in {".txt", ".srt"}:
+                raw_name += ".txt"
+            stem, ext = Path(raw_name).stem, Path(raw_name).suffix
+            name = raw_name
+            extra = 2
+            while name.lower() in used:
+                name = f"{stem}_{extra}{ext}"
+                extra += 1
+            used.add(name.lower())
+            target = dest / name
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text if text.endswith("\n") or text == "" else text + "\n", encoding="utf-8-sig")
+        except Exception as exc:
+            item["error"] = f"保存失败：{exc}"
+            continue
+        if dest is not None and old.is_file():
             try:
                 if old.resolve() != target.resolve():
                     old.unlink()

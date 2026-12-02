@@ -773,6 +773,35 @@ def register_routes() -> None:
             return web.Response(status=404)
         return web.FileResponse(resolved)
 
+    @instance.routes.get("/fasterwhisper/media")
+    async def media_preview(request):
+        path = request.query.get("path") or ""
+        try:
+            resolved = resolve_media_path(path)
+        except Exception:
+            return web.Response(status=404)
+        suffix = Path(resolved).suffix.lower()
+        if suffix not in VIDEO_EXT | AUDIO_EXT:
+            return web.Response(status=404)
+        content_type = {
+            ".mp4": "video/mp4",
+            ".m4v": "video/mp4",
+            ".mov": "video/quicktime",
+            ".mkv": "video/x-matroska",
+            ".webm": "video/webm",
+            ".avi": "video/x-msvideo",
+            ".mpeg": "video/mpeg",
+            ".mpg": "video/mpeg",
+            ".wav": "audio/wav",
+            ".mp3": "audio/mpeg",
+            ".m4a": "audio/mp4",
+            ".flac": "audio/flac",
+            ".aac": "audio/aac",
+            ".ogg": "audio/ogg",
+            ".wma": "audio/x-ms-wma",
+        }.get(suffix, "application/octet-stream")
+        return web.FileResponse(resolved, headers={"Content-Type": content_type, "Accept-Ranges": "bytes"})
+
     @instance.routes.post("/fasterwhisper/pick_folder")
     async def pick_folder(_request):
         path = await asyncio.to_thread(windows_pick_folder)

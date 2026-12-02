@@ -409,6 +409,11 @@ function ensureLibStyle() {
       border-radius:7px; padding:7px 10px; cursor:pointer; font-size:13px; }
     .fw-ctx button:hover { background:rgba(255,255,255,.1); }
     .fw-ctx button.danger { color:#ffb4b4; }
+    .fw-media-dialog { width:min(1000px, 94vw); height:min(760px, 88vh); }
+    .fw-media-stage { flex:1; min-height:0; margin:14px 18px; display:flex; align-items:center; justify-content:center;
+      background:#0c0e12; border:1px solid rgba(255,255,255,.1); border-radius:12px; overflow:hidden; }
+    .fw-media-stage video { max-width:100%; max-height:100%; }
+    .fw-media-stage audio { width:min(680px, 90%); }
   `;
   document.head.append(el);
 }
@@ -420,6 +425,82 @@ function fileKind(path) {
   if (["wav", "mp3", "m4a", "flac", "aac", "ogg", "wma"].includes(ext)) return "音频";
   if (["jpg", "jpeg", "png", "webp", "bmp", "gif"].includes(ext)) return "图片";
   return ext || "文件";
+}
+
+function mediaKind(path) {
+  const kind = fileKind(path);
+  return kind === "视频" || kind === "音频" ? kind : "";
+}
+
+function mediaName(path) {
+  return String(path || "").split(/[/\\]/).pop() || "未命名";
+}
+
+function closeMediaPreview() {
+  document.getElementById("fw-media-preview")?.remove();
+}
+
+function showMediaPreview(path) {
+  const kind = mediaKind(path);
+  if (!kind) return;
+  closeMediaPreview();
+  ensureLibStyle();
+  const mask = document.createElement("div");
+  mask.id = "fw-media-preview";
+  mask.className = "fw-mask";
+  const dialog = document.createElement("div");
+  dialog.className = "fw-dialog fw-media-dialog";
+  const head = document.createElement("div");
+  head.className = "fw-dialog-head";
+  const heading = document.createElement("div");
+  const kicker = document.createElement("p");
+  kicker.className = "fw-dialog-kicker";
+  kicker.textContent = kind === "视频" ? "视频预览" : "音频预览";
+  const title = document.createElement("h3");
+  title.textContent = mediaName(path);
+  heading.append(kicker, title);
+  const closeX = document.createElement("button");
+  closeX.type = "button";
+  closeX.className = "fw-dialog-x";
+  closeX.textContent = "×";
+  head.append(heading, closeX);
+  const stage = document.createElement("div");
+  stage.className = "fw-media-stage";
+  const player = document.createElement(kind === "视频" ? "video" : "audio");
+  player.controls = true;
+  player.preload = "metadata";
+  player.src = `${api.apiURL("/fasterwhisper/media")}?path=${encodeURIComponent(path)}`;
+  stage.append(player);
+  const foot = document.createElement("div");
+  foot.className = "fw-dialog-foot";
+  const status = document.createElement("div");
+  status.className = "fw-dialog-status";
+  status.textContent = path;
+  const actions = document.createElement("div");
+  actions.className = "fw-dialog-actions";
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "关闭";
+  actions.append(close);
+  foot.append(status, actions);
+  dialog.append(head, stage, foot);
+  mask.append(dialog);
+  const dismiss = () => {
+    player.pause?.();
+    player.removeAttribute("src");
+    player.load?.();
+    closeMediaPreview();
+  };
+  close.addEventListener("click", dismiss);
+  closeX.addEventListener("click", dismiss);
+  mask.addEventListener("click", (event) => {
+    if (event.target === mask) dismiss();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && document.getElementById("fw-media-preview") === mask) dismiss();
+  });
+  document.body.append(mask);
+  player.focus?.();
 }
 
 function localFilePath(file) {
@@ -650,6 +731,11 @@ function setupMediaNode(node, options = {}) {
         else selected.add(file);
         if (options.scopes) writePicked();
         paint();
+      });
+      card.addEventListener("dblclick", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        showMediaPreview(file);
       });
       gallery.append(card);
     });
@@ -933,7 +1019,7 @@ function setupBatchNode(node) {
   if (node._fwBatchBound) return;
   node._fwBatchBound = true;
   ensureLibStyle();
-  ["mode", "save_dir", "suffix", "text_kind", "max_chars", "pause", "separate_vocals", "timeline"].forEach((name) => hideWidget(widgetByName(node, name)));
+  ["mode", "suffix", "text_kind", "max_chars", "pause", "separate_vocals", "timeline"].forEach((name) => hideWidget(widgetByName(node, name)));
   const root = document.createElement("div");
   root.className = "fw-lib";
   const mk = (label) => {
@@ -967,13 +1053,6 @@ function setupBatchNode(node) {
   const btnVocalOn = mk("开");
   const fields = document.createElement("div");
   fields.className = "fields";
-  const loc = document.createElement("div");
-  loc.className = "loc";
-  const locInput = document.createElement("input");
-  locInput.value = widgetByName(node, "save_dir")?.value || "";
-  locInput.placeholder = "留空则保存在音视频旁边";
-  const btnBrowse = mk("浏览…");
-  loc.append(locInput, btnBrowse);
   const chars = document.createElement("input");
   chars.type = "number";
   chars.min = "4";
@@ -986,7 +1065,7 @@ function setupBatchNode(node) {
   pause.step = "0.05";
   pause.value = widgetByName(node, "pause")?.value ?? 0.25;
   const label = (text) => Object.assign(document.createElement("span"), { textContent: text });
-  fields.append(label("保存位置"), loc, label("每行字数"), chars, label("停顿秒数"), pause);
+  fields.append(label("每行字数"), chars, label("停顿秒数"), pause);
   const titles = document.createElement("div");
   titles.className = "fw-titles";
   const meta = document.createElement("div");
@@ -1026,8 +1105,8 @@ function setupBatchNode(node) {
     const vocalNote = vocalsOn && (mode === "音乐" || mode === "歌词") ? "，先分离人声" : "";
     const timelineNote = granular && kind === "时间轴" ? "，逐字时间轴" : "";
     meta.textContent = names.length
-      ? `共 ${names.length} 个原视频，保存为同名 ${suffix}${vocalNote}${timelineNote}`
-      : `保存为同名 ${suffix}${vocalNote}${timelineNote}`;
+      ? `共 ${names.length} 个原视频，识别出同名 ${suffix} 文稿，到文稿库保存${vocalNote}${timelineNote}`
+      : `识别出同名 ${suffix} 文稿，到文稿库保存${vocalNote}${timelineNote}`;
   };
   const applyMode = (value) => {
     const preset = MODE_PRESET[value];
@@ -1069,17 +1148,8 @@ function setupBatchNode(node) {
   });
   btnVocalOff.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); setWidget(widgetByName(node, "separate_vocals"), false); paint(); });
   btnVocalOn.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); setWidget(widgetByName(node, "separate_vocals"), true); paint(); });
-  locInput.addEventListener("input", () => setWidget(widgetByName(node, "save_dir"), locInput.value));
   chars.addEventListener("input", () => setWidget(widgetByName(node, "max_chars"), Number(chars.value)));
   pause.addEventListener("input", () => setWidget(widgetByName(node, "pause"), Number(pause.value)));
-  btnBrowse.addEventListener("click", async (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const folder = await pickFolder();
-    if (!folder) return;
-    locInput.value = folder;
-    setWidget(widgetByName(node, "save_dir"), folder);
-  });
   paint();
   if (!node._fwTitleTimer) {
     node._fwTitleTimer = setInterval(() => {
@@ -1098,7 +1168,11 @@ function openInEditor(index) {
 }
 
 function setupGalleryNode(node) {
-  if (node._fwGalleryBound) return;
+  if (node._fwGalleryBound) {
+    // 切换工作流后 ComfyUI 会重建节点；此时控件值已配置完，需要重新回填文稿
+    node._fwReloadDocs?.();
+    return;
+  }
   node._fwGalleryBound = true;
   ensureLibStyle();
   const selected = new Set();
@@ -1126,6 +1200,7 @@ function setupGalleryNode(node) {
   locInput.placeholder = "留空则保存在素材旁边";
   locInput.value = widgetByName(node, "保存位置")?.value || "";
   const btnBrowse = mk("浏览…");
+  btnBrowse.title = "选择保存文件夹";
   saveRow.append(locInput, btnBrowse);
   locInput.addEventListener("input", () => setWidget(widgetByName(node, "保存位置"), locInput.value));
   const openFolder = async (event) => {
@@ -1158,6 +1233,11 @@ function setupGalleryNode(node) {
   root.append(saveRow, row, gallery, meta);
   hideWidget(widgetByName(node, "保存位置"));
   addDomWidget(node, "fw_gallery", root, 420, 900);
+  // 文稿缓存挂到真实控件上：ComfyUI 序列化时只保留 node.widgets 里的可序列化控件，
+  // 直接写 widgets_values_named 的自定义键会被丢弃。
+  const docsWidget = widgetByName(node, "_fw_cache") || node.addWidget("text", "_fw_cache", "[]", null);
+  docsWidget.serialize = true;
+  hideWidget(docsWidget);
 
   const fileName = (doc) => {
     const path = doc.path || "";
@@ -1206,7 +1286,7 @@ function setupGalleryNode(node) {
       if (!resp.ok || data.error) throw new Error(data.error || "删除失败");
     }
     const drop = new Set(unique);
-    node._fwDocs = docs.filter((_, index) => !drop.has(index));
+    node._fwSetDocs?.(docs.filter((_, index) => !drop.has(index)));
     selected.clear();
     anchor = -1;
     paint();
@@ -1359,22 +1439,53 @@ function setupGalleryNode(node) {
     if (!event.target.closest?.(".fw-ctx")) closeMenu();
   });
 
+  const setDocs = (target, docs) => {
+    target._fwDocs = docs;
+    const widget = widgetByName(target, "_fw_cache");
+    if (widget) {
+      widget.value = JSON.stringify(docs);
+      widget.callback?.call(widget, widget.value);
+    }
+  };
+  const restoreDocs = (target) => {
+    try {
+      const saved = JSON.parse(widgetByName(target, "_fw_cache")?.value || "[]");
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  };
   const onExecuted = node.onExecuted;
   node.onExecuted = function (message) {
     onExecuted?.apply(this, arguments);
     const raw = message?.batch;
     const payload = Array.isArray(raw) ? raw[0] : raw;
-    if (!payload) return;
+    if (!payload) {
+      return;
+    }
+    let docs;
     try {
-      this._fwDocs = JSON.parse(payload);
+      docs = JSON.parse(payload);
     } catch {
       return;
     }
+    if (!Array.isArray(docs)) {
+      return;
+    }
+    setDocs(this, docs);
     selected.clear();
     anchor = -1;
     paint();
     this.onResize?.(this.size);
   };
+  node._fwSetDocs = (docs) => setDocs(node, docs);
+  node._fwReloadDocs = () => {
+    node._fwDocs = restoreDocs(node);
+    selected.clear();
+    anchor = -1;
+    paint();
+  };
+  node._fwReloadDocs();
 }
 
 function rememberReview(node) {
